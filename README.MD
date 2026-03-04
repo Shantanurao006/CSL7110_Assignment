@@ -89,6 +89,4 @@ Thresholds tested:
 
 False positives and false negatives are averaged over 5 runs.
 
----
 
-## Folder Structure
