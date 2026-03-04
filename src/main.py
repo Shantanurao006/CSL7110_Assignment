@@ -97,6 +97,98 @@ def load_movielens_data(path):
 
     return user_movies
 
+def compute_user_minhash_signatures(user_movies, num_hashes):
+    users = list(user_movies.keys())
+    
+    # Build universal movie ID mapping
+    all_movies = set()
+    for movies in user_movies.values():
+        all_movies.update(movies)
+
+    movie_list = list(all_movies)
+    movie_to_id = {movie: idx for idx, movie in enumerate(movie_list)}
+
+    next_prime = 10007
+
+    # Generate hash functions
+    hash_functions = []
+    for _ in range(num_hashes):
+        a = random.randint(1, next_prime - 1)
+        b = random.randint(0, next_prime - 1)
+        hash_functions.append((a, b))
+
+    user_signatures = {}
+
+    for user in users:
+        signature = []
+
+        for a, b in hash_functions:
+            min_hash = float('inf')
+
+            for movie in user_movies[user]:
+                movie_id = movie_to_id[movie]
+                hash_val = (a * movie_id + b) % next_prime
+
+                if hash_val < min_hash:
+                    min_hash = hash_val
+
+            signature.append(min_hash)
+
+        user_signatures[user] = signature
+
+    return user_signatures
+
+
+def evaluate_minhash(user_signatures, exact_pairs_set, threshold=0.5):
+    users = list(user_signatures.keys())
+    estimated_pairs = set()
+
+    for i in range(len(users)):
+        for j in range(i + 1, len(users)):
+            u1 = users[i]
+            u2 = users[j]
+
+            sim = signature_similarity(user_signatures[u1], user_signatures[u2])
+
+            if sim >= threshold:
+                estimated_pairs.add((u1, u2))
+
+    false_positives = len(estimated_pairs - exact_pairs_set)
+    false_negatives = len(exact_pairs_set - estimated_pairs)
+
+    return false_positives, false_negatives
+
+def lsh_candidates(user_signatures, r, b):
+    from collections import defaultdict
+    
+    users = list(user_signatures.keys())
+    candidates = set()
+    
+    for band in range(b):
+        buckets = defaultdict(list)
+        
+        for user in users:
+            signature = user_signatures[user]
+            
+            start = band * r
+            end = start + r
+            
+            band_tuple = tuple(signature[start:end])
+            buckets[band_tuple].append(user)
+        
+        for bucket_users in buckets.values():
+            if len(bucket_users) > 1:
+                for i in range(len(bucket_users)):
+                    for j in range(i + 1, len(bucket_users)):
+                        u1 = bucket_users[i]
+                        u2 = bucket_users[j]
+                        if u1 < u2:
+                            candidates.add((u1, u2))
+                        else:
+                            candidates.add((u2, u1))
+    
+    return candidates
+
 if __name__ == "__main__":
     # ---------------------------
     # Read all documents
@@ -189,7 +281,7 @@ if __name__ == "__main__":
     user_movies = load_movielens_data(movielens_path)
 
     users = list(user_movies.keys())
-    similar_pairs = []
+    exact_pairs_set = set()
 
     for i in range(len(users)):
         for j in range(i + 1, len(users)):
@@ -199,6 +291,80 @@ if __name__ == "__main__":
             sim = jaccard_similarity(user_movies[u1], user_movies[u2])
 
             if sim >= 0.5:
-                similar_pairs.append((u1, u2, sim))
+                exact_pairs_set.add((u1, u2))
 
-    print(f"Total user pairs with similarity ≥ 0.5: {len(similar_pairs)}")
+    print(f"Total user pairs with similarity ≥ 0.5: {len(exact_pairs_set)}")
+
+    
+
+    # ---------------------------
+# Part 4 – MinHash on MovieLens
+# ---------------------------
+print("\n===== MOVIELENS MINHASH EXPERIMENT =====\n")
+
+hash_values = [50, 100, 200]
+
+for num_hashes in hash_values:
+    fp_total = 0
+    fn_total = 0
+
+    print(f"\nTesting with {num_hashes} hash functions")
+
+    for run in range(5):
+        random.seed(run)
+
+        user_signatures = compute_user_minhash_signatures(user_movies, num_hashes)
+        fp, fn = evaluate_minhash(user_signatures, exact_pairs_set)
+
+        fp_total += fp
+        fn_total += fn
+
+    print(f"Average False Positives: {fp_total / 5}")
+    print(f"Average False Negatives: {fn_total / 5}")
+
+
+# ---------------------------
+# Part 5 – LSH on MovieLens
+# ---------------------------
+print("\n===== MOVIELENS LSH EXPERIMENT =====\n")
+
+lsh_configs = [
+    (5, 10),
+    (5, 20),
+    (5, 40),
+    (10, 20)
+]
+
+thresholds = [0.6, 0.8]
+
+for r, b in lsh_configs:
+    t = r * b
+
+    print(f"\nTesting LSH with r={r}, b={b}, total hashes={t}")
+
+    for threshold in thresholds:
+        fp_total = 0
+        fn_total = 0
+
+        for run in range(5):
+            random.seed(run)
+
+            user_signatures = compute_user_minhash_signatures(user_movies, t)
+            candidates = lsh_candidates(user_signatures, r, b)
+
+            estimated_pairs = set()
+
+            for u1, u2 in candidates:
+                sim = signature_similarity(user_signatures[u1], user_signatures[u2])
+                if sim >= threshold:
+                    estimated_pairs.add((u1, u2))
+
+            false_positives = len(estimated_pairs - exact_pairs_set)
+            false_negatives = len(exact_pairs_set - estimated_pairs)
+
+            fp_total += false_positives
+            fn_total += false_negatives
+
+        print(f"Threshold {threshold}:")
+        print(f"  Avg False Positives: {fp_total / 5}")
+        print(f"  Avg False Negatives: {fn_total / 5}")
